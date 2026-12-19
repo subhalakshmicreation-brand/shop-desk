@@ -56,7 +56,7 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 </style>
 </head>
 <body>
-<header><h1>Shop Desk</h1><div id="today"></div></header>
+<header><h1>Shop Desk</h1><button onclick="openVoice()" style="background:#fff;color:var(--acc);border:0;border-radius:20px;padding:6px 14px;font-size:14px">🎤 Voice</button><div id="today"></div></header>
 <div id="banner"></div>
 <main>
 
@@ -168,6 +168,16 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 </nav>
 <div id="labels"></div>
 <div id="toast"></div>
+
+<div id="voice" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;overflow:auto"><div class="card" style="margin:20px auto;max-width:520px;width:94%">
+  <div class="row"><h2 style="flex:3">Voice helper</h2><button class="b g s" style="flex:1" onclick="closeVoice()">Close</button></div>
+  <label>Language</label><select id="v-lang" onchange="setVLang()"><option value="bn">বাংলা</option><option value="hi">हिन्दी</option><option value="en">English</option></select>
+  <button class="b" id="v-mic" onclick="voiceListen()" style="width:100%">🎤 Tap and speak</button>
+  <label>What I heard (you can edit it or type)</label><input id="v-text">
+  <button class="b g" onclick="voiceRun($('v-text').value)">Understand</button>
+  <div class="mut" style="margin-top:6px">Say: "find Baluchari" - "add Jamdani 8500 2 pieces" - "bill Murshidabad silk"</div>
+  <div id="v-out"></div>
+</div></div>
 
 <script>
 /* ====== SETTINGS: change these ====== */
@@ -412,6 +422,87 @@ document.addEventListener("pointermove", e => {
   const [m] = l.splice(i, 1); l.splice(j, 0, m); l.forEach((x, n) => x.pos = n + 1); dragMoved = true; renderShelf();
 });
 document.addEventListener("pointerup", () => { if (dragId === null) return; dragId = null; if (dragMoved) savePos(spotItems(curSpot)); });
+
+/* ---------- voice helper (semi-AI: browser voice typing + simple rules) ---------- */
+const VOICE_LANGS = { bn: "bn-IN", hi: "hi-IN", en: "en-IN" };
+let vLang = "bn", vRec = null, vPlan = null;
+try { vLang = localStorage.getItem("vlang") || "bn"; } catch (e) {}
+const V_ALIAS = { "বালুচরি": "baluchari", "बालूचरी": "baluchari", "बालुचरी": "baluchari", "জামদানি": "jamdani", "জামদানী": "jamdani", "जामदानी": "jamdani",
+  "ঢাকাই": "dhakai", "ढाकाई": "dhakai", "মুর্শিদাবাদ": "murshidabad", "मुर्शिदाबाद": "murshidabad", "সিল্ক": "silk", "सिल्क": "silk", "रेशम": "silk",
+  "কোসা": "kosa", "कोसा": "kosa", "মসলিন": "muslin", "मसलिन": "muslin", "मलमल": "muslin", "তসর": "tussar", "तसर": "tussar", "সুতি": "cotton", "सूती": "cotton", "कॉटन": "cotton", "কটন": "cotton" };
+const V_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, "এক": 1, "দুই": 2, "দু": 2, "তিন": 3, "চার": 4, "পাঁচ": 5, "ছয়": 6, "ছ": 6, "সাত": 7, "আট": 8, "নয়": 9, "দশ": 10,
+  "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10 };
+const V_BILL = ["bill", "বিল", "बिल"];
+const V_ADD = ["add", "new", "নতুন", "যোগ", "জোগ", "जोड़ो", "जोड़", "जोड", "नया", "नई"];
+const V_STOP = ["find", "search", "show", "where", "is", "the", "a", "of", "to", "in", "on", "for", "price", "rs", "rupees", "rupee", "₹", "piece", "pieces", "pcs", "pc", "quantity", "qty", "saree", "sari", "sarees",
+  "খুঁজো", "খুঁজ", "খুজো", "দেখাও", "কোথায়", "আছে", "দাম", "টাকা", "পিস", "টা", "টি", "শাড়ি", "শাড়ী", "কপি", "বিলে", "করো", "কর",
+  "ढूंढो", "ढूंढ", "दिखाओ", "कहाँ", "कहां", "है", "दाम", "कीमत", "रुपये", "रुपए", "पीस", "नग", "साड़ी", "में", "करो", "का", "की"];
+function vDigits(s) { return s.replace(/[০-৯]/g, c => "০১২৩৪৫৬৭৮৯".indexOf(c)).replace(/[०-९]/g, c => "०१२३४५६७८९".indexOf(c)); }
+function parseVoice(text) {
+  let t = vDigits(String(text || "").toLowerCase());
+  for (const k in V_ALIAS) t = t.split(k).join(" " + V_ALIAS[k] + " ");
+  const tokens = t.replace(/[,।.?!]/g, " ").split(/\s+/).filter(Boolean);
+  const intent = tokens.some(x => V_BILL.includes(x)) ? "bill" : tokens.some(x => V_ADD.includes(x)) ? "add" : "find";
+  const m = t.match(/\bsd\s*-?\s*(\d{1,4})\b/); const sku = m ? "SD-" + m[1].padStart(4, "0") : "";
+  const nums = [], nameTok = [];
+  for (const x of tokens) {
+    if (/^\d+$/.test(x)) nums.push(Number(x));
+    else if (V_NUM[x] !== undefined) nums.push(V_NUM[x]);
+    else if (V_BILL.includes(x) || V_ADD.includes(x) || V_STOP.includes(x) || x === "sd") continue;
+    else nameTok.push(x);
+  }
+  const price = nums.filter(n => n >= 50).sort((a, b) => b - a)[0] || 0;
+  const q = nums.filter(n => n < 50 && !(sku && String(n).padStart(4, "0") === sku.slice(3)))[0];
+  const name = nameTok.filter(x => !/^\d+$/.test(x)).join(" ").replace(/^sd.*$/i, "").trim();
+  return { intent, sku, name, price, qty: q || 1 };
+}
+function voiceMatch(p) {
+  if (p.sku) return items.filter(i => (i.sku || "").toUpperCase() === p.sku);
+  const toks = p.name.split(" ").filter(x => x.length >= 2); if (!toks.length) return [];
+  return items.map(i => { const h = (i.name + " " + (i.fabric || "") + " " + (i.sku || "") + " " + (i.spot || "") + " " + (i.location || "")).toLowerCase(); return { i, s: toks.filter(x => h.includes(x)).length }; })
+    .filter(x => x.s > 0).sort((a, b) => b.s - a.s).map(x => x.i);
+}
+function openVoice() { $("voice").style.display = "block"; $("v-lang").value = vLang; }
+function closeVoice() { if (vRec) vRec.stop(); $("voice").style.display = "none"; }
+function setVLang() { vLang = $("v-lang").value; try { localStorage.setItem("vlang", vLang); } catch (e) {} }
+function voiceListen() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return toast("Voice typing not supported here - type below, or use Chrome");
+  if (vRec) { vRec.stop(); return; }
+  const r = new SR(); vRec = r; r.lang = VOICE_LANGS[vLang]; r.interimResults = false; r.maxAlternatives = 1;
+  $("v-mic").textContent = "Listening... tap to stop";
+  r.onresult = e => { const t = e.results[0][0].transcript; $("v-text").value = t; voiceRun(t); };
+  r.onerror = e => toast("Voice error: " + e.error);
+  r.onend = () => { vRec = null; $("v-mic").textContent = "🎤 Tap and speak"; };
+  r.start();
+}
+function vItemLine(i, btn) {
+  return `<div class="line"><div><b>${esc(i.name)}</b> <span class="mut">${rs(i.price)}</span><div class="mut">${esc(i.sku || "")} - ${i.qty > 0 ? "in stock " + i.qty : "sold out"} - ${esc(i.spot ? i.spot + " #" + (i.pos || "-") : (i.location || "location not set"))}</div></div>${btn ? `<button class="b s" onclick="voiceBill(${i.id})">Add to bill</button>` : ""}</div>`;
+}
+function voiceRun(text) {
+  const p = parseVoice(text); vPlan = p; const out = $("v-out");
+  if (!String(text || "").trim()) { out.innerHTML = ""; return; }
+  if (p.intent === "add") {
+    out.innerHTML = `<h3>Add a new saree - check and save</h3><label>Name</label><input id="v-n" value="${esc(p.name.replace(/\b\w/g, c => c.toUpperCase()))}">
+      <div class="row"><div><label>Price</label><input id="v-p" type="number" value="${p.price || ""}"></div><div><label>Qty</label><input id="v-q" type="number" value="${p.qty}"></div></div>
+      <label>Spot (optional, e.g. A1-S2-K3)</label><input id="v-s" autocapitalize="characters"><button class="b" onclick="voiceSave()">Save saree</button>`;
+    return;
+  }
+  const found = voiceMatch(p).slice(0, 5);
+  if (!found.length) { out.innerHTML = `<div class="mut">Nothing found for "${esc(p.name || p.sku)}". Try again or edit the text above.</div>`; return; }
+  out.innerHTML = `<h3>${p.intent === "bill" ? "Add to bill?" : "Found"}</h3>` + found.map(i => vItemLine(i, true)).join("");
+}
+function voiceBill(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  if (addToCart(it, 1, it.price)) { toast("Added: " + it.name); closeVoice(); document.querySelector('nav button[data-t="bill"]').click(); }
+}
+async function voiceSave() {
+  const name = $("v-n").value.trim(), price = parseInt($("v-p").value, 10), qty = parseInt($("v-q").value, 10), spot = $("v-s").value.trim().toUpperCase();
+  if (!name || isNaN(price)) return toast("Name and price needed");
+  const row = { name, fabric: "", price, script: "", location: "", qty: isNaN(qty) ? 1 : qty, sku: nextSku(), spot: spot || null, pos: spot ? spotItems(spot).length + 1 : 0 };
+  const { error } = await db.from("items").insert(row); if (error) return toast(error.message);
+  toast("Saved " + row.sku + " - print its label in Prices"); $("v-out").innerHTML = ""; $("v-text").value = ""; loadAll();
+}
 
 /* barcode gun (acts like a keyboard: fast keys then Enter) */
 let gunBuf = "", gunAt = 0;
