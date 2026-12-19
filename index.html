@@ -8,6 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <style>
 :root{--bg:#faf6f0;--card:#fff;--ink:#2b2420;--mut:#7a6f66;--line:#e6dccf;--acc:#8a2b3a;--ok:#2f7d4f;--bad:#c0392b;--warn:#b7791f}
 *{box-sizing:border-box}
@@ -16,7 +17,7 @@ header{background:var(--acc);color:#fff;padding:12px 16px;display:flex;justify-c
 header h1{font-size:18px;margin:0}
 #today{font-size:13px;opacity:.9}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);z-index:5}
-nav button{flex:1;padding:10px 2px;border:0;background:none;font-size:12px;color:var(--mut)}
+nav button{flex:1;padding:10px 1px;border:0;background:none;font-size:11px;color:var(--mut)}
 nav button.on{color:var(--acc);font-weight:700;border-top:3px solid var(--acc);padding-top:7px}
 main{max-width:720px;margin:0 auto;padding:14px}
 section{display:none}section.on{display:block}
@@ -88,10 +89,15 @@ body.staff .owner-only,body.staff nav button[data-t="sum"]{display:none!importan
     <div id="b-owner" style="display:none"><label>Owner-approved discount % (only after the owner agrees on phone)</label><input id="b-ownerpct" type="number" min="0" max="100" placeholder="e.g. 15"></div>
     <label>Payment</label>
     <select id="b-pay"><option value="upi">UPI</option><option value="cash">Cash</option><option value="card">Card</option></select>
-    <div class="row"><div><label>Customer name</label><input id="b-name"></div><div><label>Phone</label><input id="b-phone" inputmode="numeric"></div></div>
+    <div class="row"><div><label>Phone</label><input id="b-phone" inputmode="numeric" maxlength="14" oninput="custLookup()"></div><div><label>Customer name</label><input id="b-name"></div></div>
+    <label>WhatsApp number (leave empty if same as phone)</label><input id="b-wa" inputmode="numeric" maxlength="14">
+    <div id="b-cust" class="mut"></div>
     <div class="stat"><span>Subtotal</span><b id="b-sub">0</b></div>
     <div class="stat"><span>Discount</span><b id="b-dis">0</b></div>
     <div class="stat"><span class="big">Total</span><span class="big" id="b-tot">0</span></div>
+    <label>Paid now (leave empty if paid in full; less than total = rest goes to the credit book)</label>
+    <input id="b-paid" type="number" min="0" inputmode="numeric" oninput="renderBill()">
+    <div class="stat" id="b-duerow" style="display:none"><span>Goes to credit book</span><b id="b-due" style="color:var(--bad)">0</b></div>
     <button class="b" onclick="saveBill()">Save bill</button>
     <button class="b g" onclick="clearBill()">Clear</button>
   </div>
@@ -149,6 +155,20 @@ body.staff .owner-only,body.staff nav button[data-t="sum"]{display:none!importan
   <div class="card"><h2>Coming up</h2><div id="f-next" class="mut"></div></div>
 </section>
 
+<!-- CREDIT BOOK -->
+<section id="s-cr">
+  <div class="card"><h2>Credit book</h2>
+    <div class="stat"><span class="big">To collect</span><span class="big" id="cr-tot">0</span></div>
+    <input id="cr-q" placeholder="Search name or phone" oninput="renderCredit()" style="margin-top:8px">
+    <div id="cr-list"></div>
+  </div>
+  <div id="cr-det"></div>
+  <div class="card"><details><summary class="mut">Add an old balance (credit from before this app)</summary>
+    <div class="row"><div><label>Name</label><input id="o-name"></div><div><label>Phone</label><input id="o-phone" inputmode="numeric" maxlength="14"></div></div>
+    <label>Amount due</label><input id="o-amt" type="number" min="1" inputmode="numeric">
+    <button class="b" onclick="addOld()">Add to credit book</button></details></div>
+</section>
+
 <!-- SUMMARY -->
 <section id="s-sum">
   <div class="card"><h2>Today's summary</h2><div id="sum"></div>
@@ -163,19 +183,18 @@ body.staff .owner-only,body.staff nav button[data-t="sum"]{display:none!importan
   <button data-t="bill">Billing</button>
   <button data-t="look">Prices</button>
   <button data-t="shelf">Shelf</button>
+  <button data-t="cr">Credit</button>
   <button data-t="fu">Follow-up</button>
   <button data-t="sum">Summary</button>
 </nav>
 <div id="labels"></div>
 <div id="toast"></div>
-
 <div id="lock" style="position:fixed;inset:0;background:var(--bg);z-index:50;overflow:auto"><div class="card" style="max-width:360px;margin:60px auto;width:92%">
   <h2>Shop Desk</h2><div id="lk-msg" class="mut" style="color:var(--bad);min-height:18px"></div>
   <div id="lk-login"><label>Email</label><input id="lk-email" type="email" autocomplete="username"><label>Password</label><input id="lk-pass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"><button class="b" style="width:100%" onclick="doLogin()">Log in</button></div>
   <div id="lk-pin" style="display:none"><label>Enter your 4-digit PIN</label><input id="lk-pinin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" onkeydown="if(event.key==='Enter')doPin()"><button class="b" style="width:100%" onclick="doPin()">Unlock</button><button class="b g" style="width:100%" onclick="usePassword()">Forgot PIN? Use password</button></div>
   <div id="lk-set" style="display:none"><label>Choose a 4-digit PIN for this device</label><input id="lk-p1" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><label>Repeat the PIN</label><input id="lk-p2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button class="b" style="width:100%" onclick="doSetPin()">Save PIN</button></div>
 </div></div>
-
 <div id="voice" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;overflow:auto"><div class="card" style="margin:20px auto;max-width:520px;width:94%">
   <div class="row"><h2 style="flex:3">Voice helper</h2><button class="b g s" style="flex:1" onclick="closeVoice()">Close</button></div>
   <label>Language</label><select id="v-lang" onchange="setVLang()"><option value="bn">বাংলা</option><option value="hi">हिन्दी</option><option value="en">English</option></select>
@@ -210,7 +229,7 @@ const TODAY = iso(new Date());
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
 function toast(t){ const e=$("toast"); e.textContent=t; e.style.display="block"; setTimeout(()=>e.style.display="none",2200); }
 
-let db = null, items = [], cart = [], disc = 0, whenDays = 1, bills = [], checks = [], follows = [], missed = [];
+let db = null, items = [], cart = [], disc = 0, whenDays = 1, bills = [], checks = [], follows = [], missed = [], customers = [], ledger = [], curCust = null, lastBill = null;
 
 if (SUPABASE_URL.startsWith("PASTE") || SUPABASE_KEY.startsWith("PASTE")) {
   const b = $("banner"); b.style.display = "block";
@@ -226,7 +245,7 @@ $("nav").addEventListener("click", e => {
   if (scanner) stopScan();
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b === e.target));
   document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "s-" + t));
-  if (t === "sum" || t === "fu") loadAll();
+  if (t === "sum" || t === "fu" || t === "cr") loadAll();
   if (t === "look") renderLookup(); if (t === "shelf") renderShelf();
 });
 
@@ -234,17 +253,19 @@ $("nav").addEventListener("click", e => {
 async function loadAll() {
   if (!db || !authed) return;
   const since = addDays(-7);
-  const [a, b, c, d] = await Promise.all([
+  const [a, b, c, d, e, f] = await Promise.all([
     db.from("items").select("*").order("name"),
     db.from("checklist").select("*").gte("day", since),
     db.from("bills").select("*").gte("created_at", TODAY + "T00:00:00").order("created_at", { ascending: false }),
-    db.from("followups").select("*").eq("done", false).order("due_date")
+    db.from("followups").select("*").eq("done", false).order("due_date"),
+    db.from("customers").select("*").order("name"),
+    db.from("ledger").select("*").order("created_at", { ascending: false })
   ]);
-  for (const r of [a, b, c, d]) if (r.error) { toast("Error: " + r.error.message); return; }
-  items = a.data; checks = b.data; bills = c.data; follows = d.data;
+  for (const r of [a, b, c, d, e, f]) if (r.error) { toast("Error: " + r.error.message); return; }
+  items = a.data; checks = b.data; bills = c.data; follows = d.data; customers = e.data; ledger = f.data;
   renderAll();
 }
-function renderAll() { renderChecklist(); renderItemSelect(); renderLookup(); renderShelf(); renderBill(); renderFollow(); renderSummary(); }
+function renderAll() { renderChecklist(); renderItemSelect(); renderLookup(); renderShelf(); renderBill(); renderFollow(); renderCredit(); renderCustDetail(); renderSummary(); }
 
 /* ---------- checklist ---------- */
 function allTasks() { return [...TASKS.open, ...TASKS.day, ...TASKS.close]; }
@@ -501,7 +522,7 @@ function voiceRun(text) {
 }
 function voiceBill(id) {
   const it = items.find(x => x.id === id); if (!it) return;
-  if (addToCart(it, 1, it.price)) { toast("Added: " + it.name); closeVoice(); document.querySelector('nav button[data-t="bill"]').click(); }
+  if (addToCart(it, vPlan && vPlan.intent === "bill" ? 1 : 1, it.price)) { toast("Added: " + it.name); closeVoice(); document.querySelector('nav button[data-t="bill"]').click(); }
 }
 async function voiceSave() {
   const name = $("v-n").value.trim(), price = parseInt($("v-p").value, 10), qty = parseInt($("v-q").value, 10), spot = $("v-s").value.trim().toUpperCase();
@@ -512,7 +533,7 @@ async function voiceSave() {
 }
 
 /* ---------- login, PIN lock, idle lock ---------- */
-const OWNER_EMAILS = ["subhalakshmicreation@gmail.com"];            // owner login emails in lower case; empty = nobody is limited
+const OWNER_EMAILS = ["subhalakshmicreation@gmail.com"];   // owner login emails in lower case; empty = nobody is limited
 const IDLE_MS = 2 * 60 * 1000, MAX_PIN_TRIES = 5;
 let authed = false, locked = true, idleT = null, userEmail = "", pinTries = 0, loginTries = 0, loginFreeze = 0;
 async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
@@ -618,33 +639,197 @@ function renderBill() {
     `<button class="pill" onclick="ownerDisc()">More (owner)</button>`;
   const t = totals();
   $("b-sub").textContent = rs(t.sub); $("b-dis").textContent = "- " + rs(t.d); $("b-tot").textContent = rs(t.tot);
+  const due = t.tot - paidNow(t.tot); $("b-duerow").style.display = due > 0 ? "flex" : "none"; $("b-due").textContent = rs(due);
 }
+function paidNow(tot) { const v = $("b-paid").value; return v === "" ? tot : Math.min(tot, Math.max(0, Number(v) || 0)); }
 function setDisc(p) { disc = p; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; renderBill(); }
 function ownerDisc() { $("b-owner").style.display = "block"; renderBill(); }
 $("b-ownerpct").addEventListener("input", renderBill);
-function clearBill() { cart = []; disc = 0; ["b-name", "b-phone", "b-ownerpct"].forEach(i => $(i).value = ""); $("b-owner").style.display = "none"; $("b-receipt").innerHTML = ""; renderBill(); }
+function clearBill() { cart = []; disc = 0; ["b-name", "b-phone", "b-wa", "b-paid", "b-ownerpct"].forEach(i => $(i).value = ""); $("b-cust").textContent = ""; $("b-owner").style.display = "none"; $("b-receipt").innerHTML = ""; renderBill(); }
 async function saveBill() {
   if (!cart.length) return toast("Add an item first");
   const t = totals(), pct = discPct();
   if (pct > Math.max(...DISCOUNTS) && !confirm("Discount " + pct + "% - did the owner approve this?")) return;
-  const row = { customer: $("b-name").value.trim(), phone: $("b-phone").value.trim(), lines: cart, subtotal: t.sub, discount_pct: pct, total: t.tot, payment: $("b-pay").value };
+  const name = $("b-name").value.trim(), phone = p10($("b-phone").value), wa = p10($("b-wa").value);
+  const paid = paidNow(t.tot), due = t.tot - paid;
+  if ($("b-phone").value.trim() && phone.length < 10) return toast("Phone must be 10 digits");
+  if (due > 0 && (phone.length < 10 || !name)) return toast("For credit, fill the customer's name and 10-digit phone");
+  let cust = null;
+  if (phone.length === 10) { cust = await saveCustomer(name, phone, wa); if (!cust) return; }
+  const row = { customer: name, phone, whatsapp: wa || null, customer_id: cust ? cust.id : null, lines: cart, subtotal: t.sub, discount_pct: pct, total: t.tot, paid, payment: $("b-pay").value };
   const { data, error } = await db.from("bills").insert(row).select().single();
   if (error) return toast(error.message);
+  if (due > 0) {
+    const r = await db.from("ledger").insert({ customer_id: cust.id, bill_id: data.id, kind: "credit", amount: due, note: "Bill #" + data.id });
+    if (r.error) toast("Bill saved but credit entry failed: " + r.error.message);
+  }
   for (const l of cart) if (l.id) {
     const it = items.find(x => x.id === l.id);
     if (it) await db.from("items").update({ qty: Math.max(0, it.qty - l.qty) }).eq("id", l.id);
   }
-  showReceipt(data); cart = []; disc = 0; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; renderBill(); loadAll();
+  showReceipt(data); cart = []; disc = 0; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; $("b-paid").value = ""; renderBill(); loadAll();
 }
 function showReceipt(b) {
+  lastBill = b;
+  const paid = b.paid == null ? b.total : b.paid, due = b.total - paid;
   let qr = "";
-  if (UPI_ID && b.payment === "upi") {
-    const u = `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(SHOP_NAME)}&am=${b.total}&cu=INR&tn=${encodeURIComponent("Bill " + b.id)}`;
-    const q = qrcode(0, "M"); q.addData(u); q.make(); qr = `<div style="text-align:center;margin:10px">${q.createSvgTag(5)}<div class="mut">Scan to pay ${rs(b.total)}</div></div>`;
+  if (UPI_ID && b.payment === "upi" && paid > 0) {
+    const u = `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(SHOP_NAME)}&am=${paid}&cu=INR&tn=${encodeURIComponent("Bill " + b.id)}`;
+    const q = qrcode(0, "M"); q.addData(u); q.make(); qr = `<div style="text-align:center;margin:10px">${q.createSvgTag(5)}<div class="mut">Scan to pay ${rs(paid)}</div></div>`;
   }
-  const text = `${SHOP_NAME}\nBill #${b.id}\n` + b.lines.map(l => `${l.name} x${l.qty} = ${rs(l.price * l.qty)}`).join("\n") + `\nDiscount: ${b.discount_pct}%\nTotal: ${rs(b.total)}\nThank you!`;
-  const wa = b.phone ? `<a class="wa" target="_blank" href="https://wa.me/91${encodeURIComponent(b.phone.replace(/\D/g, "").slice(-10))}?text=${encodeURIComponent(text)}">Send bill on WhatsApp</a>` : "";
-  $("b-receipt").innerHTML = `<div class="card"><h2>Bill #${b.id} saved</h2><div class="big">${rs(b.total)}</div><div class="mut">${esc(b.payment.toUpperCase())}</div>${qr}${wa}</div>`;
+  const dueTxt = due > 0 ? `<div class="tag bad" style="margin:6px 0">Credit: ${rs(due)} still to pay</div>` : "";
+  const num = p10(b.whatsapp || b.phone);
+  const wa = num.length === 10 ? `<a class="wa" target="_blank" href="https://wa.me/91${num}?text=${encodeURIComponent(billText(b))}">Send bill as WhatsApp text</a>` : "";
+  $("b-receipt").innerHTML = `<div class="card"><h2>Bill #${b.id} saved</h2><div class="big">${rs(b.total)}</div><div class="mut">${esc(b.payment.toUpperCase())} ${rs(paid)}</div>${dueTxt}${qr}
+    <button class="b" style="width:100%" onclick="shareBill()">Share PDF bill</button>
+    <button class="b g" style="width:100%" onclick="downloadBill()">Download PDF</button><div style="margin-top:10px">${wa}</div></div>`;
+}
+function billText(b) {
+  const paid = b.paid == null ? b.total : b.paid, due = b.total - paid;
+  return `${SHOP_CODE}\nBill #${b.id}\n` + b.lines.map(l => `${l.name} x${l.qty} = ${rs(l.price * l.qty)}`).join("\n") + `\nDiscount: ${b.discount_pct}%\nTotal: ${rs(b.total)}` + (due > 0 ? `\nPaid: ${rs(paid)}\nBalance due: ${rs(due)}` : "") + `\nThank you!`;
+}
+
+/* ---------- PDF bill (drawn on a canvas so Bengali names work, then put in a PDF) ---------- */
+function billCanvas(b) {
+  const W = 1240, M = 80, rowH = 62, n = b.lines.length;
+  const paid = b.paid == null ? b.total : b.paid, due = b.total - paid;
+  const H = Math.max(1754, 720 + n * rowH + 560 + (due > 0 ? 330 : 0));
+  const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.textBaseline = "alphabetic";
+  const ACC = "#8a2b3a", INK = "#222", FF = "system-ui, 'Segoe UI', Roboto, 'Noto Sans Bengali', Arial, sans-serif";
+  let fs = 120; x.font = `900 ${fs}px 'Arial Black', Impact, ${FF}`;
+  while (x.measureText(SHOP_CODE).width > W - 2 * M && fs > 30) { fs -= 2; x.font = `900 ${fs}px 'Arial Black', Impact, ${FF}`; }
+  x.fillStyle = ACC; x.textAlign = "center"; x.fillText(SHOP_CODE, W / 2, 150);
+  x.fillRect(M, 190, W - 2 * M, 8); x.fillRect(M, 208, W - 2 * M, 3);
+  x.fillStyle = INK; x.textAlign = "left"; x.font = `600 34px ${FF}`;
+  const d = new Date(b.created_at || Date.now());
+  x.fillText("Bill No: #" + b.id, M, 280);
+  x.textAlign = "right"; x.fillText(d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) + "  " + d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }), W - M, 280);
+  x.textAlign = "left"; x.font = `500 34px ${FF}`;
+  if (b.customer) x.fillText("Customer: " + b.customer, M, 335);
+  if (b.phone) x.fillText("Phone: " + b.phone, M, 385);
+  let y = 440; x.fillStyle = ACC; x.fillRect(M, y, W - 2 * M, 64);
+  x.fillStyle = "#fff"; x.font = `700 30px ${FF}`; x.textAlign = "left"; x.fillText("Item", M + 16, y + 43);
+  x.textAlign = "center"; x.fillText("Qty", 800, y + 43); x.textAlign = "right"; x.fillText("Rate", 970, y + 43); x.fillText("Amount", W - M - 16, y + 43);
+  y += 64; x.fillStyle = INK; x.font = `500 30px ${FF}`;
+  b.lines.forEach((l, i) => {
+    if (i % 2) { x.fillStyle = "#faf4ee"; x.fillRect(M, y, W - 2 * M, rowH); x.fillStyle = INK; }
+    let nm = String(l.name); x.textAlign = "left";
+    while (x.measureText(nm).width > 560 && nm.length > 3) nm = nm.slice(0, -2);
+    if (nm !== l.name) nm = nm.trimEnd() + "...";
+    x.fillText(nm, M + 16, y + 42); x.textAlign = "center"; x.fillText(String(l.qty), 800, y + 42);
+    x.textAlign = "right"; x.fillText(rs(l.price), 970, y + 42); x.fillText(rs(l.price * l.qty), W - M - 16, y + 42);
+    y += rowH;
+  });
+  x.fillStyle = ACC; x.fillRect(M, y + 6, W - 2 * M, 3); y += 60;
+  const R = W - M - 16, line = (k, v, big, col) => { x.fillStyle = col || INK; x.font = `${big ? 800 : 500} ${big ? 44 : 32}px ${FF}`; x.textAlign = "left"; x.fillText(k, 640, y); x.textAlign = "right"; x.fillText(v, R, y); y += big ? 70 : 54; };
+  line("Subtotal", rs(b.subtotal));
+  if (b.discount_pct > 0) line("Discount (" + b.discount_pct + "%)", "- " + rs(b.subtotal - b.total));
+  line("Total", rs(b.total), true, ACC);
+  if (due > 0) { line("Paid (" + String(b.payment).toUpperCase() + ")", rs(paid)); line("Balance due", rs(due), true, "#c0392b"); }
+  else line("Paid (" + String(b.payment).toUpperCase() + ")", rs(b.total));
+  if (due > 0 && UPI_ID) {
+    const u = `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(SHOP_NAME)}&am=${due}&cu=INR&tn=${encodeURIComponent("Bill " + b.id)}`;
+    const q = qrcode(0, "M"); q.addData(u); q.make(); const mc = q.getModuleCount(), cs = Math.floor(260 / mc), qx = M, qy = y + 10;
+    x.fillStyle = "#fff"; x.fillRect(qx - 10, qy - 10, cs * mc + 20, cs * mc + 20); x.fillStyle = "#000";
+    for (let r = 0; r < mc; r++) for (let k = 0; k < mc; k++) if (q.isDark(r, k)) x.fillRect(qx + k * cs, qy + r * cs, cs, cs);
+    x.fillStyle = INK; x.textAlign = "left"; x.font = `600 30px ${FF}`; x.fillText("Scan to pay the balance " + rs(due), qx + cs * mc + 30, qy + 70);
+    x.font = `500 28px ${FF}`; x.fillText("UPI: " + UPI_ID, qx + cs * mc + 30, qy + 115); y = qy + cs * mc + 40;
+  }
+  x.fillStyle = ACC; x.textAlign = "center"; x.font = `700 36px ${FF}`; x.fillText("Thank you for shopping with us", W / 2, H - 120);
+  x.fillStyle = INK; x.font = `500 26px ${FF}`; x.fillText("Handwoven heritage sarees from Bengal", W / 2, H - 70);
+  return c;
+}
+function billPdf(b) {
+  const c = billCanvas(b), h = 210 * c.height / c.width;
+  const pdf = new window.jspdf.jsPDF({ unit: "mm", format: [210, h] });
+  pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, h);
+  return pdf.output("blob");
+}
+function saveBlob(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function downloadBill() { if (!lastBill) return; saveBlob(billPdf(lastBill), "Bill-" + lastBill.id + ".pdf"); toast("PDF saved"); }
+async function shareBill() {
+  const b = lastBill; if (!b) return;
+  const blob = billPdf(b), name = "Bill-" + b.id + ".pdf", file = new File([blob], name, { type: "application/pdf" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: SHOP_CODE + " bill #" + b.id }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  saveBlob(blob, name); toast("PDF saved - attach it in WhatsApp");
+  const num = p10(b.whatsapp || b.phone); if (num.length === 10) window.open("https://wa.me/91" + num, "_blank");
+}
+
+/* ---------- customers and credit book ---------- */
+const p10 = s => String(s || "").replace(/\D/g, "").slice(-10);
+function balOf(id) { return ledger.reduce((a, e) => e.customer_id === id ? a + (e.kind === "credit" ? e.amount : -e.amount) : a, 0); }
+let autoName = "", autoWa = "";
+function custLookup() {
+  const p = p10($("b-phone").value), el = $("b-cust");
+  if (p.length < 10) { el.textContent = ""; return; }
+  const c = customers.find(x => x.phone === p);
+  if (!c) { el.textContent = "New customer - will be saved with this bill"; return; }
+  if (!$("b-name").value || $("b-name").value === autoName) { $("b-name").value = c.name; autoName = c.name; }
+  if (!$("b-wa").value || $("b-wa").value === autoWa) { $("b-wa").value = c.whatsapp || ""; autoWa = c.whatsapp || ""; }
+  const b = balOf(c.id); el.innerHTML = "Saved customer" + (b > 0 ? ` - <b style="color:var(--bad)">owes ${rs(b)} already</b>` : "");
+}
+async function saveCustomer(name, phone, wa) {
+  const c = customers.find(x => x.phone === phone);
+  if (c) {
+    const patch = {}; if (name && name !== c.name) patch.name = name; if (wa && wa !== c.whatsapp) patch.whatsapp = wa;
+    if (Object.keys(patch).length) { const r = await db.from("customers").update(patch).eq("id", c.id); if (r.error) { toast(r.error.message); return null; } Object.assign(c, patch); }
+    return c;
+  }
+  const r = await db.from("customers").insert({ name: name || phone, phone, whatsapp: wa || null }).select().single();
+  if (r.error) { toast(r.error.message); return null; }
+  customers.push(r.data); return r.data;
+}
+function renderCredit() {
+  const q = $("cr-q").value.trim().toLowerCase();
+  const all = customers.map(c => ({ c, b: balOf(c.id) }));
+  $("cr-tot").textContent = rs(all.reduce((a, r) => a + Math.max(0, r.b), 0));
+  const rows = all.filter(r => q ? (r.c.name.toLowerCase().includes(q) || r.c.phone.includes(q)) : r.b > 0).sort((a, b) => b.b - a.b);
+  $("cr-list").innerHTML = rows.length ? rows.map(r => `<div class="line"><span><b>${esc(r.c.name)}</b><br><span class="mut">${esc(r.c.phone)}</span></span><span style="text-align:right"><b style="color:${r.b > 0 ? "var(--bad)" : "var(--ok)"}">${rs(r.b)}</b><br><button class="b s" onclick="openCust(${r.c.id})">Open</button></span></div>`).join("") : `<div class="mut" style="margin-top:8px">${q ? "No customer found" : "Nobody owes anything"}</div>`;
+}
+let payMsg = "";
+function openCust(id) { curCust = id; payMsg = ""; renderCustDetail(); const e = $("cr-det"); if (e.scrollIntoView) e.scrollIntoView(); }
+function closeCust() { curCust = null; renderCustDetail(); }
+function renderCustDetail() {
+  const el = $("cr-det"), c = customers.find(x => x.id === curCust);
+  if (!c) { el.innerHTML = ""; return; }
+  const bal = balOf(c.id), hist = ledger.filter(e => e.customer_id === c.id);
+  const num = "91" + p10(c.whatsapp || c.phone);
+  const remind = `Namaste ${c.name}, a gentle reminder from ${SHOP_NAME}: ${rs(bal)} is pending. ` + (UPI_ID ? `You can pay on UPI ${UPI_ID}. ` : "") + "Thank you!";
+  el.innerHTML = `<div class="card"><h2>${esc(c.name)} <span class="mut">${esc(c.phone)}</span></h2>
+    <div class="stat"><span class="big">Balance</span><span class="big" style="color:${bal > 0 ? "var(--bad)" : "var(--ok)"}">${rs(bal)}</span></div>
+    ${bal > 0 ? `<div style="margin:8px 0"><a class="wa" target="_blank" href="https://wa.me/${num}?text=${encodeURIComponent(remind)}">Send reminder on WhatsApp</a></div>` : ""}
+    ${payMsg ? `<div style="margin:8px 0"><a class="wa" target="_blank" href="https://wa.me/${num}?text=${encodeURIComponent(payMsg)}">Send thanks on WhatsApp</a></div>` : ""}
+    <h3>Receive money</h3>
+    <div class="row"><div><label>Amount</label><input id="p-amt" type="number" min="1" inputmode="numeric"></div><div><label>How</label><select id="p-how"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option></select></div></div>
+    <label>Note (optional)</label><input id="p-note">
+    <button class="b" onclick="recPay(${c.id})">Money received</button>
+    <button class="b g" onclick="closeCust()">Close</button>
+    <h3>History</h3>${hist.length ? hist.map(e => `<div class="line"><span>${new Date(e.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} - ${e.kind === "credit" ? "Credit" : "Paid" + (e.method ? " (" + esc(e.method) + ")" : "")}<br><span class="mut">${esc(e.note || "")}</span></span><span><b style="color:${e.kind === "credit" ? "var(--bad)" : "var(--ok)"}">${e.kind === "credit" ? "+" : "-"}${rs(e.amount)}</b> <button class="b g s owner-only" onclick="delEntry(${e.id})">x</button></span></div>`).join("") : `<div class="mut">Nothing yet</div>`}</div>`;
+}
+async function recPay(cid) {
+  const amt = Math.round(Number($("p-amt").value)); if (!(amt > 0)) return toast("Enter the amount received");
+  const bal = balOf(cid); if (amt > bal && !confirm("This is more than the balance (" + rs(bal) + "). Save anyway?")) return;
+  const { error } = await db.from("ledger").insert({ customer_id: cid, kind: "payment", amount: amt, method: $("p-how").value, note: $("p-note").value.trim() || null });
+  if (error) return toast(error.message);
+  const c = customers.find(x => x.id === cid);
+  payMsg = `Thank you ${c.name}! We received ${rs(amt)}. Balance now: ${rs(Math.max(0, bal - amt))}. - ${SHOP_NAME}`;
+  toast("Saved"); await loadAll();
+}
+async function delEntry(id) {
+  if (!confirm("Delete this entry? The balance will change.")) return;
+  const { error } = await db.from("ledger").delete().eq("id", id); if (error) return toast(error.message);
+  loadAll();
+}
+async function addOld() {
+  const name = $("o-name").value.trim(), phone = p10($("o-phone").value), amt = Math.round(Number($("o-amt").value));
+  if (!name || phone.length < 10 || !(amt > 0)) return toast("Fill name, 10-digit phone and amount");
+  const c = await saveCustomer(name, phone, ""); if (!c) return;
+  const { error } = await db.from("ledger").insert({ customer_id: c.id, kind: "credit", amount: amt, note: "Old balance" });
+  if (error) return toast(error.message);
+  ["o-name", "o-phone", "o-amt"].forEach(i => $(i).value = ""); toast("Added"); await loadAll(); openCust(c.id);
 }
 
 /* ---------- follow-up ---------- */
@@ -675,11 +860,14 @@ function renderFollow() {
 /* ---------- summary ---------- */
 function summaryText() {
   const total = bills.reduce((a, b) => a + b.total, 0);
-  const by = p => bills.filter(b => b.payment === p).reduce((a, b) => a + b.total, 0);
+  const by = p => bills.filter(b => b.payment === p).reduce((a, b) => a + (b.paid == null ? b.total : b.paid), 0);
+  const given = bills.reduce((a, b) => a + (b.paid == null ? 0 : b.total - b.paid), 0);
+  const got = ledger.filter(e => e.kind === "payment" && iso(new Date(e.created_at)) === TODAY).reduce((a, e) => a + e.amount, 0);
+  const owed = customers.reduce((a, c) => a + Math.max(0, balOf(c.id)), 0);
   const done = allTasks().filter(doneToday).length;
   const left = allTasks().filter(t => !doneToday(t));
   const due = follows.filter(f => f.due_date <= TODAY).length;
-  return { total, by, done, left, due, n: bills.length };
+  return { total, by, done, left, due, n: bills.length, given, got, owed };
 }
 function renderSummary() {
   const s = summaryText(); if (!s) return;
@@ -687,6 +875,9 @@ function renderSummary() {
   <div class="stat"><span>Bills today</span><b>${s.n}</b></div>
   <div class="stat"><span>Sales today</span><b>${rs(s.total)}</b></div>
   <div class="stat"><span>UPI / Cash / Card</span><b>${rs(s.by("upi"))} / ${rs(s.by("cash"))} / ${rs(s.by("card"))}</b></div>
+  <div class="stat"><span>Credit given today</span><b>${rs(s.given)}</b></div>
+  <div class="stat"><span>Credit money received today</span><b>${rs(s.got)}</b></div>
+  <div class="stat"><span>Total credit to collect</span><b>${rs(s.owed)}</b></div>
   <div class="stat"><span>Checklist</span><b>${s.done} of ${allTasks().length}</b></div>
   <div class="stat"><span>Missed earlier</span><b>${missed.length}</b></div>
   <div class="stat"><span>Follow-ups due</span><b>${s.due}</b></div>
@@ -694,7 +885,7 @@ function renderSummary() {
 }
 function sendSummary() {
   const s = summaryText();
-  const text = `${SHOP_NAME} - ${TODAY}\nBills: ${s.n}\nSales: ${rs(s.total)}\nUPI ${rs(s.by("upi"))} | Cash ${rs(s.by("cash"))} | Card ${rs(s.by("card"))}\nChecklist: ${s.done}/${allTasks().length}` +
+  const text = `${SHOP_NAME} - ${TODAY}\nBills: ${s.n}\nSales: ${rs(s.total)}\nUPI ${rs(s.by("upi"))} | Cash ${rs(s.by("cash"))} | Card ${rs(s.by("card"))}\nCredit given: ${rs(s.given)} | Credit received: ${rs(s.got)} | Total to collect: ${rs(s.owed)}\nChecklist: ${s.done}/${allTasks().length}` +
     (s.left.length ? `\nNot done: ${s.left.join(", ")}` : "") + (missed.length ? `\nMissed earlier: ${missed.length}` : "") + `\nFollow-ups due: ${s.due}`;
   if (!OWNER_PHONE) { navigator.clipboard && navigator.clipboard.writeText(text); return toast("Set OWNER_PHONE; summary copied"); }
   window.open(`https://wa.me/${OWNER_PHONE}?text=${encodeURIComponent(text)}`, "_blank");
