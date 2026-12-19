@@ -155,7 +155,7 @@ const SUPABASE_URL = "https://zcqgokvwlamapgsgrkkk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_aau4zjnYfWJpWXRJ-zqGaQ_YlRpOguH";
 const OWNER_PHONE  = "918902880823";            // owner WhatsApp number with country code, e.g. 919XXXXXXXXX
 const UPI_ID       = "8902880823@okbiaxis";            // shop UPI id, e.g. shopname@upi (leave empty to hide QR)
-const SHOP_NAME    = "Subhalakshmi";
+const SHOP_NAME    = "Subhalakshmi"; const SHOP_CODE = "subhalakshmicreation";
 const TASKS = {
   open:  ["Switch on lights and open shop", "Check stock shelves are tidy", "Check camera view is on phone", "Put UPI QR at counter"],
   day:   ["Fold and return shown sarees to shelf", "Log every bill in Billing", "Log every enquiry in Follow-up"],
@@ -289,7 +289,7 @@ function printLabels(ids) {
   const list = (ids ? items.filter(i => ids.includes(i.id)) : items.filter(i => i.qty > 0 && i.sku));
   if (!list.length) return toast("No items with a SKU to print");
   $("labels").innerHTML = `<div class="lab-grid">` + list.map(i => {
-    const q = qrcode(0, "M"); q.addData(i.sku || ""); q.make();
+    const q = qrcode(0, "M"); q.addData(SHOP_CODE + " | " + (i.sku || "")); q.make();
     let bc = ""; try { const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); JsBarcode(sv, i.sku || "", { format: "CODE128", height: 40, width: 2, displayValue: false, margin: 0 }); sv.setAttribute("preserveAspectRatio", "none"); bc = sv.outerHTML; } catch (e) {} return `<div class="lab"><div class="qr">${q.createSvgTag(3)}</div><div class="bc">${bc}</div><div><b>${esc(i.sku || "")}</b></div><div>${esc(i.name)}</div><div>${rs(i.price)}</div></div>`;
   }).join("") + `</div>`;
   $("labels").style.display = "block"; window.print(); $("labels").style.display = "none";
@@ -311,7 +311,7 @@ function stopScan() {
   $("scan-box").style.display = "none"; $("scan-btn").textContent = "Scan QR";
 }
 function onScan(text) {
-  const code = String(text || "").trim().toUpperCase(), now = Date.now();
+  const code = String(text || "").split("|").pop().trim().toUpperCase(), now = Date.now();
   if (code === lastScan && now - lastAt < 2500) return;
   lastScan = code; lastAt = now;
   const it = items.find(i => (i.sku || "").toUpperCase() === code);
