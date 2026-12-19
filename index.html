@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop Desk</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<style>
+:root{--bg:#faf6f0;--card:#fff;--ink:#2b2420;--mut:#7a6f66;--line:#e6dccf;--acc:#8a2b3a;--ok:#2f7d4f;--bad:#c0392b;--warn:#b7791f}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:70px}
+header{background:var(--acc);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+header h1{font-size:18px;margin:0}
+#today{font-size:13px;opacity:.9}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);z-index:5}
+nav button{flex:1;padding:10px 2px;border:0;background:none;font-size:12px;color:var(--mut)}
+nav button.on{color:var(--acc);font-weight:700;border-top:3px solid var(--acc);padding-top:7px}
+main{max-width:720px;margin:0 auto;padding:14px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;margin:8px 0}
+label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:#fff;color:var(--ink)}
+button.b{padding:10px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-size:14px;margin-top:8px}
+button.g{background:#fff;color:var(--acc);border:1px solid var(--acc)}
+button.s{padding:6px 10px;font-size:12px;margin:0}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.task{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+.task input{width:22px;height:22px;flex:none}
+.task.done span{text-decoration:line-through;color:var(--mut)}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;background:#eee;color:var(--mut)}
+.tag.bad{background:#fde8e6;color:var(--bad)}.tag.ok{background:#e3f4ea;color:var(--ok)}.tag.warn{background:#fff3da;color:var(--warn)}
+.pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.pill{padding:8px 14px;border:1px solid var(--acc);border-radius:20px;background:#fff;color:var(--acc);font-size:14px}
+.pill.on{background:var(--acc);color:#fff}
+.line{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.big{font-size:26px;font-weight:700}
+.mut{color:var(--mut);font-size:13px}
+.script{background:#fbf3e4;border-left:3px solid var(--warn);padding:8px;border-radius:6px;font-size:13px;margin-top:6px}
+#banner{background:#fde8e6;color:var(--bad);padding:10px 14px;font-size:13px;display:none}
+#toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:13px;display:none;z-index:9}
+.stat{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+a.wa{color:var(--ok);font-weight:600;text-decoration:none}
+</style>
+</head>
+<body>
+<header><h1>Shop Desk</h1><div id="today"></div></header>
+<div id="banner"></div>
+<main>
+
+<!-- CHECKLIST -->
+<section id="s-check" class="on">
+  <div class="card"><h2>Today's checklist</h2><div id="missed"></div>
+    <h3>Opening</h3><div id="t-open"></div>
+    <h3>During the day</h3><div id="t-day"></div>
+    <h3>Closing</h3><div id="t-close"></div>
+  </div>
+</section>
+
+<!-- BILLING -->
+<section id="s-bill">
+  <div class="card"><h2>New bill</h2>
+    <label>Saree</label><select id="b-item"></select>
+    <div class="row"><div><label>Qty</label><input id="b-qty" type="number" min="1" value="1"></div>
+    <div><label>Price (editable)</label><input id="b-price" type="number" min="0"></div></div>
+    <button class="b" onclick="addLine()">Add to bill</button>
+    <button class="b g" onclick="addCustom()">Add custom item</button>
+  </div>
+  <div class="card"><h3>Items</h3><div id="b-lines" class="mut">Nothing added yet</div>
+    <label>Discount</label>
+    <div class="pills" id="b-disc"></div>
+    <div id="b-owner" style="display:none"><label>Owner-approved discount % (only after the owner agrees on phone)</label><input id="b-ownerpct" type="number" min="0" max="100" placeholder="e.g. 15"></div>
+    <label>Payment</label>
+    <select id="b-pay"><option value="upi">UPI</option><option value="cash">Cash</option><option value="card">Card</option></select>
+    <div class="row"><div><label>Customer name</label><input id="b-name"></div><div><label>Phone</label><input id="b-phone" inputmode="numeric"></div></div>
+    <div class="stat"><span>Subtotal</span><b id="b-sub">0</b></div>
+    <div class="stat"><span>Discount</span><b id="b-dis">0</b></div>
+    <div class="stat"><span class="big">Total</span><span class="big" id="b-tot">0</span></div>
+    <button class="b" onclick="saveBill()">Save bill</button>
+    <button class="b g" onclick="clearBill()">Clear</button>
+  </div>
+  <div id="b-receipt"></div>
+</section>
+
+<!-- LOOKUP -->
+<section id="s-look">
+  <div class="card"><h2>Price lookup</h2>
+    <input id="l-q" placeholder="Search saree name or fabric" oninput="renderLookup()">
+    <div id="l-list"></div>
+  </div>
+  <div class="card"><details><summary><b>Add or change a saree</b></summary>
+    <label>Name</label><input id="n-name">
+    <label>Fabric</label><input id="n-fab">
+    <label>Price</label><input id="n-price" type="number" min="0">
+    <label>What to tell the customer</label><textarea id="n-script" rows="3"></textarea>
+    <button class="b" onclick="addItem()">Save saree</button>
+  </details></div>
+</section>
+
+<!-- FOLLOW UPS -->
+<section id="s-fu">
+  <div class="card"><h2>New follow-up</h2>
+    <div class="row"><div><label>Name</label><input id="f-name"></div><div><label>Phone</label><input id="f-phone" inputmode="numeric"></div></div>
+    <label>What they liked</label><input id="f-int">
+    <label>Note</label><input id="f-note">
+    <label>Remind me</label>
+    <div class="pills" id="f-when"></div>
+    <button class="b" onclick="addFollow()">Save follow-up</button>
+  </div>
+  <div class="card"><h2>Due now</h2><div id="f-due" class="mut">Loading</div></div>
+  <div class="card"><h2>Coming up</h2><div id="f-next" class="mut"></div></div>
+</section>
+
+<!-- SUMMARY -->
+<section id="s-sum">
+  <div class="card"><h2>Today's summary</h2><div id="sum"></div>
+    <button class="b" onclick="sendSummary()">Send to owner on WhatsApp</button>
+    <button class="b g" onclick="loadAll()">Refresh</button>
+  </div>
+</section>
+
+</main>
+<nav id="nav">
+  <button data-t="check" class="on">Checklist</button>
+  <button data-t="bill">Billing</button>
+  <button data-t="look">Prices</button>
+  <button data-t="fu">Follow-up</button>
+  <button data-t="sum">Summary</button>
+</nav>
+<div id="toast"></div>
+
+<script>
+/* ====== SETTINGS: change these ====== */
+const SUPABASE_URL = "https://zcqgokvwlamapgsgrkkk.supabase.co";
+const SUPABASE_KEY = "sb_publishable_aau4zjnYfWJpWXRJ-zqGaQ_YlRpOguH";
+const OWNER_PHONE  = "";            // owner WhatsApp number with country code, e.g. 919XXXXXXXXX
+const UPI_ID       = "";            // shop UPI id, e.g. shopname@upi (leave empty to hide QR)
+const SHOP_NAME    = "Subhalakshmi";
+const TASKS = {
+  open:  ["Switch on lights and open shop", "Check stock shelves are tidy", "Check camera view is on phone", "Put UPI QR at counter"],
+  day:   ["Fold and return shown sarees to shelf", "Log every bill in Billing", "Log every enquiry in Follow-up"],
+  close: ["Count cash against cash bills", "Match bills count with sarees sold", "Lock top-tier stock", "Check summary and send to owner", "Switch off lights and lock"]
+};
+const DISCOUNTS = [0, 5, 10];       // staff can only use these; more needs the owner
+/* ==================================== */
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rs = n => "₹" + Number(n || 0).toLocaleString("en-IN");
+const iso = d => d.toLocaleDateString("en-CA");
+const TODAY = iso(new Date());
+const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+function toast(t){ const e=$("toast"); e.textContent=t; e.style.display="block"; setTimeout(()=>e.style.display="none",2200); }
+
+let db = null, items = [], cart = [], disc = 0, whenDays = 1, bills = [], checks = [], follows = [], missed = [];
+
+if (SUPABASE_URL.startsWith("PASTE") || SUPABASE_KEY.startsWith("PASTE")) {
+  const b = $("banner"); b.style.display = "block";
+  b.textContent = "Setup needed: paste the Supabase URL and key in the SETTINGS block at the top of the script.";
+} else {
+  db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+}
+$("today").textContent = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" });
+
+/* ---------- navigation ---------- */
+$("nav").addEventListener("click", e => {
+  const t = e.target.dataset.t; if (!t) return;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b === e.target));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "s-" + t));
+  if (t === "sum" || t === "fu") loadAll();
+});
+
+/* ---------- data ---------- */
+async function loadAll() {
+  if (!db) return;
+  const since = addDays(-7);
+  const [a, b, c, d] = await Promise.all([
+    db.from("items").select("*").order("name"),
+    db.from("checklist").select("*").gte("day", since),
+    db.from("bills").select("*").gte("created_at", TODAY + "T00:00:00").order("created_at", { ascending: false }),
+    db.from("followups").select("*").eq("done", false).order("due_date")
+  ]);
+  for (const r of [a, b, c, d]) if (r.error) { toast("Error: " + r.error.message); return; }
+  items = a.data; checks = b.data; bills = c.data; follows = d.data;
+  renderAll();
+}
+function renderAll() { renderChecklist(); renderItemSelect(); renderLookup(); renderBill(); renderFollow(); renderSummary(); }
+
+/* ---------- checklist ---------- */
+function allTasks() { return [...TASKS.open, ...TASKS.day, ...TASKS.close]; }
+function doneToday(task) { const r = checks.find(x => x.day === TODAY && x.task === task); return !!(r && r.done); }
+function computeMissed() {
+  const days = [...new Set(checks.filter(x => x.day < TODAY).map(x => x.day))];
+  missed = [];
+  for (const d of days) for (const t of allTasks()) {
+    const r = checks.find(x => x.day === d && x.task === t);
+    if (!r || !r.done) missed.push({ day: d, task: t });
+  }
+}
+function renderChecklist() {
+  computeMissed();
+  const draw = (id, arr) => $(id).innerHTML = arr.map((t, i) => {
+    const d = doneToday(t);
+    return `<label class="task ${d ? "done" : ""}"><input type="checkbox" ${d ? "checked" : ""} data-task="${esc(t)}" onchange="toggleTask(this)"><span>${esc(t)}</span></label>`;
+  }).join("");
+  draw("t-open", TASKS.open); draw("t-day", TASKS.day); draw("t-close", TASKS.close);
+  $("missed").innerHTML = missed.length
+    ? `<div class="card" style="background:#fde8e6"><b>Missed earlier</b> <span class="tag bad">${missed.length}</span>` +
+      missed.slice(0, 8).map(m => `<div class="mut">${esc(m.day)} - ${esc(m.task)}</div>`).join("") + `</div>`
+    : "";
+}
+async function toggleTask(el) {
+  const task = el.dataset.task, done = el.checked;
+  const { error } = await db.from("checklist").upsert({ day: TODAY, task, done, done_at: done ? new Date().toISOString() : null });
+  if (error) { toast(error.message); el.checked = !done; return; }
+  const r = checks.find(x => x.day === TODAY && x.task === task);
+  if (r) r.done = done; else checks.push({ day: TODAY, task, done });
+  renderChecklist(); renderSummary();
+}
+
+/* ---------- lookup ---------- */
+function renderLookup() {
+  const q = ($("l-q").value || "").toLowerCase();
+  const list = items.filter(i => (i.name + " " + (i.fabric || "")).toLowerCase().includes(q));
+  $("l-list").innerHTML = list.length ? list.map(i => `
+    <div class="card" style="margin-top:8px"><div class="line" style="border:0"><b>${esc(i.name)}</b><b>${rs(i.price)}</b></div>
+    <div class="mut">${esc(i.fabric || "")}</div>
+    ${i.script ? `<div class="script">${esc(i.script)}</div>` : ""}
+    <button class="b s" onclick="quickAdd(${i.id})">Add to bill</button></div>`).join("") : `<div class="mut" style="margin-top:8px">No saree found</div>`;
+}
+async function addItem() {
+  const name = $("n-name").value.trim(), price = parseInt($("n-price").value, 10);
+  if (!name || isNaN(price)) return toast("Name and price needed");
+  const { error } = await db.from("items").insert({ name, fabric: $("n-fab").value.trim(), price, script: $("n-script").value.trim() });
+  if (error) return toast(error.message);
+  ["n-name", "n-fab", "n-price", "n-script"].forEach(i => $(i).value = "");
+  toast("Saved"); loadAll();
+}
+function quickAdd(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  cart.push({ name: it.name, price: it.price, qty: 1 }); renderBill();
+  document.querySelector('nav button[data-t="bill"]').click(); toast("Added to bill");
+}
+
+/* ---------- billing ---------- */
+function renderItemSelect() {
+  const s = $("b-item"), cur = s.value;
+  s.innerHTML = items.map(i => `<option value="${i.id}">${esc(i.name)} - ${rs(i.price)}</option>`).join("");
+  if (cur) s.value = cur;
+  syncPrice();
+}
+function syncPrice() { const it = items.find(x => String(x.id) === $("b-item").value); if (it) $("b-price").value = it.price; }
+$("b-item").addEventListener("change", syncPrice);
+function addLine() {
+  const it = items.find(x => String(x.id) === $("b-item").value); if (!it) return toast("Pick a saree");
+  const qty = Math.max(1, parseInt($("b-qty").value, 10) || 1), price = parseInt($("b-price").value, 10);
+  if (isNaN(price)) return toast("Price needed");
+  cart.push({ name: it.name, price, qty }); $("b-qty").value = 1; renderBill();
+}
+function addCustom() {
+  const name = prompt("Item name"); if (!name) return;
+  const price = parseInt(prompt("Price"), 10); if (isNaN(price)) return toast("Price needed");
+  cart.push({ name, price, qty: 1 }); renderBill();
+}
+function removeLine(i) { cart.splice(i, 1); renderBill(); }
+function discPct() {
+  if ($("b-owner").style.display !== "none" && $("b-ownerpct").value !== "") return Math.min(100, Math.max(0, Number($("b-ownerpct").value) || 0));
+  return disc;
+}
+function totals() {
+  const sub = cart.reduce((a, l) => a + l.price * l.qty, 0);
+  const d = Math.round(sub * discPct() / 100);
+  return { sub, d, tot: sub - d };
+}
+function renderBill() {
+  $("b-lines").innerHTML = cart.length ? cart.map((l, i) =>
+    `<div class="line"><span>${esc(l.name)} x${l.qty}</span><span>${rs(l.price * l.qty)} <button class="b g s" onclick="removeLine(${i})">x</button></span></div>`).join("") : "Nothing added yet";
+  $("b-disc").innerHTML = DISCOUNTS.map(p => `<button class="pill ${disc === p && $("b-owner").style.display === "none" ? "on" : ""}" onclick="setDisc(${p})">${p === 0 ? "No discount" : p + "%"}</button>`).join("") +
+    `<button class="pill" onclick="ownerDisc()">More (owner)</button>`;
+  const t = totals();
+  $("b-sub").textContent = rs(t.sub); $("b-dis").textContent = "- " + rs(t.d); $("b-tot").textContent = rs(t.tot);
+}
+function setDisc(p) { disc = p; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; renderBill(); }
+function ownerDisc() { $("b-owner").style.display = "block"; renderBill(); }
+$("b-ownerpct").addEventListener("input", renderBill);
+function clearBill() { cart = []; disc = 0; ["b-name", "b-phone", "b-ownerpct"].forEach(i => $(i).value = ""); $("b-owner").style.display = "none"; $("b-receipt").innerHTML = ""; renderBill(); }
+async function saveBill() {
+  if (!cart.length) return toast("Add an item first");
+  const t = totals(), pct = discPct();
+  if (pct > Math.max(...DISCOUNTS) && !confirm("Discount " + pct + "% - did the owner approve this?")) return;
+  const row = { customer: $("b-name").value.trim(), phone: $("b-phone").value.trim(), lines: cart, subtotal: t.sub, discount_pct: pct, total: t.tot, payment: $("b-pay").value };
+  const { data, error } = await db.from("bills").insert(row).select().single();
+  if (error) return toast(error.message);
+  showReceipt(data); cart = []; disc = 0; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; renderBill(); loadAll();
+}
+function showReceipt(b) {
+  let qr = "";
+  if (UPI_ID && b.payment === "upi") {
+    const u = `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(SHOP_NAME)}&am=${b.total}&cu=INR&tn=${encodeURIComponent("Bill " + b.id)}`;
+    const q = qrcode(0, "M"); q.addData(u); q.make(); qr = `<div style="text-align:center;margin:10px">${q.createSvgTag(5)}<div class="mut">Scan to pay ${rs(b.total)}</div></div>`;
+  }
+  const text = `${SHOP_NAME}\nBill #${b.id}\n` + b.lines.map(l => `${l.name} x${l.qty} = ${rs(l.price * l.qty)}`).join("\n") + `\nDiscount: ${b.discount_pct}%\nTotal: ${rs(b.total)}\nThank you!`;
+  const wa = b.phone ? `<a class="wa" target="_blank" href="https://wa.me/91${encodeURIComponent(b.phone.replace(/\D/g, "").slice(-10))}?text=${encodeURIComponent(text)}">Send bill on WhatsApp</a>` : "";
+  $("b-receipt").innerHTML = `<div class="card"><h2>Bill #${b.id} saved</h2><div class="big">${rs(b.total)}</div><div class="mut">${esc(b.payment.toUpperCase())}</div>${qr}${wa}</div>`;
+}
+
+/* ---------- follow-up ---------- */
+const WHEN = [[1, "Tomorrow"], [3, "3 days"], [7, "7 days"], [15, "15 days"]];
+function renderWhen() { $("f-when").innerHTML = WHEN.map(([d, l]) => `<button class="pill ${whenDays === d ? "on" : ""}" onclick="whenDays=${d};renderWhen()">${l}</button>`).join(""); }
+renderWhen();
+async function addFollow() {
+  const name = $("f-name").value.trim(); if (!name) return toast("Name needed");
+  const { error } = await db.from("followups").insert({ name, phone: $("f-phone").value.trim(), interest: $("f-int").value.trim(), note: $("f-note").value.trim(), due_date: addDays(whenDays) });
+  if (error) return toast(error.message);
+  ["f-name", "f-phone", "f-int", "f-note"].forEach(i => $(i).value = ""); toast("Follow-up saved"); loadAll();
+}
+async function doneFollow(id) { const { error } = await db.from("followups").update({ done: true }).eq("id", id); if (error) return toast(error.message); loadAll(); }
+async function snoozeFollow(id, n) { const { error } = await db.from("followups").update({ due_date: addDays(n) }).eq("id", id); if (error) return toast(error.message); loadAll(); }
+function followCard(f) {
+  const msg = `Namaste ${f.name}, thank you for visiting ${SHOP_NAME}.` + (f.interest ? ` You liked ${f.interest}. ` : " ") + `Happy to help if you would like to see it again.`;
+  const num = (f.phone || "").replace(/\D/g, "").slice(-10);
+  const wa = num ? `<a class="wa" target="_blank" href="https://wa.me/91${num}?text=${encodeURIComponent(msg)}">WhatsApp</a>` : `<span class="tag">no number</span>`;
+  return `<div class="line"><div><b>${esc(f.name)}</b> <span class="tag ${f.due_date < TODAY ? "bad" : "warn"}">${esc(f.due_date)}</span><div class="mut">${esc(f.interest || "")} ${esc(f.note || "")}</div></div>
+  <div style="text-align:right">${wa}<br><button class="b s" onclick="doneFollow(${f.id})">Done</button> <button class="b g s" onclick="snoozeFollow(${f.id},3)">+3d</button></div></div>`;
+}
+function renderFollow() {
+  const due = follows.filter(f => f.due_date <= TODAY), next = follows.filter(f => f.due_date > TODAY);
+  $("f-due").innerHTML = due.length ? due.map(followCard).join("") : "Nothing due";
+  $("f-next").innerHTML = next.length ? next.map(followCard).join("") : "Nothing scheduled";
+}
+
+/* ---------- summary ---------- */
+function summaryText() {
+  const total = bills.reduce((a, b) => a + b.total, 0);
+  const by = p => bills.filter(b => b.payment === p).reduce((a, b) => a + b.total, 0);
+  const done = allTasks().filter(doneToday).length;
+  const left = allTasks().filter(t => !doneToday(t));
+  const due = follows.filter(f => f.due_date <= TODAY).length;
+  return { total, by, done, left, due, n: bills.length };
+}
+function renderSummary() {
+  const s = summaryText(); if (!s) return;
+  $("sum").innerHTML = `
+  <div class="stat"><span>Bills today</span><b>${s.n}</b></div>
+  <div class="stat"><span>Sales today</span><b>${rs(s.total)}</b></div>
+  <div class="stat"><span>UPI / Cash / Card</span><b>${rs(s.by("upi"))} / ${rs(s.by("cash"))} / ${rs(s.by("card"))}</b></div>
+  <div class="stat"><span>Checklist</span><b>${s.done} of ${allTasks().length}</b></div>
+  <div class="stat"><span>Missed earlier</span><b>${missed.length}</b></div>
+  <div class="stat"><span>Follow-ups due</span><b>${s.due}</b></div>
+  ${s.left.length ? `<h3>Not done yet</h3>` + s.left.map(t => `<div class="mut">- ${esc(t)}</div>`).join("") : `<div class="tag ok">All tasks done</div>`}`;
+}
+function sendSummary() {
+  const s = summaryText();
+  const text = `${SHOP_NAME} - ${TODAY}\nBills: ${s.n}\nSales: ${rs(s.total)}\nUPI ${rs(s.by("upi"))} | Cash ${rs(s.by("cash"))} | Card ${rs(s.by("card"))}\nChecklist: ${s.done}/${allTasks().length}` +
+    (s.left.length ? `\nNot done: ${s.left.join(", ")}` : "") + (missed.length ? `\nMissed earlier: ${missed.length}` : "") + `\nFollow-ups due: ${s.due}`;
+  if (!OWNER_PHONE) { navigator.clipboard && navigator.clipboard.writeText(text); return toast("Set OWNER_PHONE; summary copied"); }
+  window.open(`https://wa.me/${OWNER_PHONE}?text=${encodeURIComponent(text)}`, "_blank");
+}
+
+loadAll();
+</script>
+</body>
+</html>
