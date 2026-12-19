@@ -71,11 +71,13 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
   <div class="card"><h2>New bill</h2>
     <button class="b" id="scan-btn" onclick="toggleScan()" style="width:100%;margin:0 0 6px">Scan QR</button>
     <div id="scan-box"><div id="reader"></div><div class="mut" style="text-align:center">Point the camera at the saree's QR label</div></div>
-    <label>Or pick a saree</label><select id="b-item"></select>
+    <div class="mut" style="text-align:center;margin-top:6px">Barcode gun connected? Just scan, no need to tap anything.</div>
+    <details style="margin-top:10px"><summary class="mut">Can't scan? Pick a saree by hand</summary>
+    <label>Saree</label><select id="b-item"></select>
     <div class="row"><div><label>Qty</label><input id="b-qty" type="number" min="1" value="1"></div>
     <div><label>Price (editable)</label><input id="b-price" type="number" min="0"></div></div>
     <button class="b" onclick="addLine()">Add to bill</button>
-    <button class="b g" onclick="addCustom()">Add custom item</button>
+    <button class="b g" onclick="addCustom()">Add custom item</button></details>
   </div>
   <div class="card"><h3>Items</h3><div id="b-lines" class="mut">Nothing added yet</div>
     <label>Discount</label>
@@ -300,7 +302,7 @@ function startScan() {
   if (typeof Html5Qrcode === "undefined") return toast("Scanner not loaded - check internet");
   $("scan-box").style.display = "block"; $("scan-btn").textContent = "Stop scanning";
   const s = new Html5Qrcode("reader"); scanner = s;
-  s.start({ facingMode: "environment" }, { fps: 10, qrbox: 220 }, onScan, () => {})
+  s.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 280, height: 160 } }, onScan, () => {})
     .catch(e => { toast("Camera not allowed: " + e); stopScan(); });
 }
 function stopScan() {
@@ -316,6 +318,16 @@ function onScan(text) {
   if (!it) return toast("Unknown code: " + code);
   if (addToCart(it, 1, it.price)) { toast("Added: " + it.name); if (navigator.vibrate) navigator.vibrate(80); }
 }
+
+/* barcode gun (acts like a keyboard: fast keys then Enter) */
+let gunBuf = "", gunAt = 0;
+document.addEventListener("keydown", e => {
+  if (!$("s-bill").classList.contains("on")) return;
+  const t = e.target.tagName; if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
+  const now = Date.now(); if (now - gunAt > 150) gunBuf = ""; gunAt = now;
+  if (e.key === "Enter") { if (gunBuf.length >= 3) { onScan(gunBuf); } gunBuf = ""; }
+  else if (e.key.length === 1) gunBuf += e.key;
+});
 
 /* ---------- billing ---------- */
 function renderItemSelect() {
