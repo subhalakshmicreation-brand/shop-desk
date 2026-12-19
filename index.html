@@ -512,7 +512,7 @@ async function voiceSave() {
 }
 
 /* ---------- login, PIN lock, idle lock ---------- */
-const OWNER_EMAILS = [];            // owner login emails in lower case; empty = nobody is limited
+const OWNER_EMAILS = ["subhalakshmicreation@gmail.com"];            // owner login emails in lower case; empty = nobody is limited
 const IDLE_MS = 2 * 60 * 1000, MAX_PIN_TRIES = 5;
 let authed = false, locked = true, idleT = null, userEmail = "", pinTries = 0, loginTries = 0, loginFreeze = 0;
 async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
