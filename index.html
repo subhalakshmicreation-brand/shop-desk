@@ -52,11 +52,11 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 .lab .qr svg{width:90px;height:90px}
 .lab .bc svg{width:100%;height:38px;margin-top:3px}
 .drag{cursor:grab;touch-action:none;padding:6px 10px;font-size:20px;user-select:none;color:var(--mut)}
-@media print{body>*:not(#labels){display:none!important}#labels{display:block!important}}
+body.staff .owner-only,body.staff nav button[data-t="sum"]{display:none!important}@media print{body>*:not(#labels){display:none!important}#labels{display:block!important}}
 </style>
 </head>
 <body>
-<header><h1>Shop Desk</h1><button onclick="openVoice()" style="background:#fff;color:var(--acc);border:0;border-radius:20px;padding:6px 14px;font-size:14px">🎤 Voice</button><div id="today"></div></header>
+<header><h1>Shop Desk</h1><button onclick="openVoice()" style="background:#fff;color:var(--acc);border:0;border-radius:20px;padding:6px 14px;font-size:14px">🎤 Voice</button><button onclick="lockNow()" style="background:#fff;color:var(--acc);border:0;border-radius:20px;padding:6px 12px;font-size:14px">🔒</button><div id="today"></div></header>
 <div id="banner"></div>
 <main>
 
@@ -105,7 +105,7 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
     <button class="b g s" style="margin-top:8px" onclick="printLabels()">Print QR labels (all in stock)</button>
     <div id="l-list"></div>
   </div>
-  <div class="card"><details><summary><b>Add or change a saree</b></summary>
+  <div class="card owner-only"><details><summary><b>Add or change a saree</b></summary>
     <div id="n-mode" class="mut"></div>
     <label>Name</label><input id="n-name">
     <label>Fabric</label><input id="n-fab">
@@ -169,6 +169,13 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 <div id="labels"></div>
 <div id="toast"></div>
 
+<div id="lock" style="position:fixed;inset:0;background:var(--bg);z-index:50;overflow:auto"><div class="card" style="max-width:360px;margin:60px auto;width:92%">
+  <h2>Shop Desk</h2><div id="lk-msg" class="mut" style="color:var(--bad);min-height:18px"></div>
+  <div id="lk-login"><label>Email</label><input id="lk-email" type="email" autocomplete="username"><label>Password</label><input id="lk-pass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"><button class="b" style="width:100%" onclick="doLogin()">Log in</button></div>
+  <div id="lk-pin" style="display:none"><label>Enter your 4-digit PIN</label><input id="lk-pinin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" onkeydown="if(event.key==='Enter')doPin()"><button class="b" style="width:100%" onclick="doPin()">Unlock</button><button class="b g" style="width:100%" onclick="usePassword()">Forgot PIN? Use password</button></div>
+  <div id="lk-set" style="display:none"><label>Choose a 4-digit PIN for this device</label><input id="lk-p1" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><label>Repeat the PIN</label><input id="lk-p2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button class="b" style="width:100%" onclick="doSetPin()">Save PIN</button></div>
+</div></div>
+
 <div id="voice" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;overflow:auto"><div class="card" style="margin:20px auto;max-width:520px;width:94%">
   <div class="row"><h2 style="flex:3">Voice helper</h2><button class="b g s" style="flex:1" onclick="closeVoice()">Close</button></div>
   <label>Language</label><select id="v-lang" onchange="setVLang()"><option value="bn">বাংলা</option><option value="hi">हिन्दी</option><option value="en">English</option></select>
@@ -225,7 +232,7 @@ $("nav").addEventListener("click", e => {
 
 /* ---------- data ---------- */
 async function loadAll() {
-  if (!db) return;
+  if (!db || !authed) return;
   const since = addDays(-7);
   const [a, b, c, d] = await Promise.all([
     db.from("items").select("*").order("name"),
@@ -283,7 +290,7 @@ function renderLookup() {
     <div style="margin:6px 0">${stock} <span class="tag">SKU ${esc(i.sku || "-")}</span> <span class="tag warn">${esc(i.spot ? i.spot + " #" + (i.pos || "-") : (i.location || "location not set"))}</span></div>
     ${i.script ? `<div class="script">${esc(i.script)}</div>` : ""}
     <button class="b s" onclick="quickAdd(${i.id})">Add to bill</button>
-    <button class="b g s" onclick="editItem(${i.id})">Edit</button>
+    <button class="b g s owner-only" onclick="editItem(${i.id})">Edit</button>
     <button class="b g s" onclick="printLabels([${i.id}])">Label</button></div>`;
   }).join("") : `<div class="mut" style="margin-top:8px">No saree found</div>`;
 }
@@ -504,9 +511,61 @@ async function voiceSave() {
   toast("Saved " + row.sku + " - print its label in Prices"); $("v-out").innerHTML = ""; $("v-text").value = ""; loadAll();
 }
 
+/* ---------- login, PIN lock, idle lock ---------- */
+const OWNER_EMAILS = [];            // owner login emails in lower case; empty = nobody is limited
+const IDLE_MS = 2 * 60 * 1000, MAX_PIN_TRIES = 5;
+let authed = false, locked = true, idleT = null, userEmail = "", pinTries = 0, loginTries = 0, loginFreeze = 0;
+async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+const pinKey = () => "pin_" + userEmail;
+function getPin() { try { return localStorage.getItem(pinKey()); } catch (e) { return null; } }
+function setPinHash(h) { try { localStorage.setItem(pinKey(), h); } catch (e) {} }
+function clearPin() { try { localStorage.removeItem(pinKey()); } catch (e) {} }
+function lockShow(mode, msg) {
+  locked = true; if (scanner) stopScan(); closeVoice();
+  $("lock").style.display = "block"; $("lk-msg").textContent = msg || "";
+  $("lk-login").style.display = mode === "login" ? "block" : "none"; $("lk-pin").style.display = mode === "pin" ? "block" : "none"; $("lk-set").style.display = mode === "set" ? "block" : "none";
+  const f = { login: "lk-email", pin: "lk-pinin", set: "lk-p1" }[mode]; setTimeout(() => $(f).focus(), 50);
+}
+function unlock() {
+  locked = false; authed = true; $("lock").style.display = "none"; ["lk-pass", "lk-pinin", "lk-p1", "lk-p2"].forEach(i => $(i).value = "");
+  const owner = !OWNER_EMAILS.length || OWNER_EMAILS.includes((userEmail || "").toLowerCase());
+  document.body.classList.toggle("staff", !owner); loadAll(); resetIdle();
+}
+async function doLogin() {
+  if (Date.now() < loginFreeze) return lockShow("login", "Too many tries. Wait a minute.");
+  const email = $("lk-email").value.trim(), password = $("lk-pass").value; if (!email || !password) return;
+  const { data, error } = await db.auth.signInWithPassword({ email, password });
+  if (error) { loginTries++; if (loginTries >= 5) { loginFreeze = Date.now() + 60000; loginTries = 0; return lockShow("login", "Too many tries. Wait a minute."); } return lockShow("login", "Wrong email or password"); }
+  loginTries = 0; userEmail = data.user.email; if (getPin()) unlock(); else lockShow("set");
+}
+async function doSetPin() {
+  const a = $("lk-p1").value, b = $("lk-p2").value;
+  if (!/^\d{4}$/.test(a)) return lockShow("set", "PIN must be 4 digits");
+  if (a !== b) return lockShow("set", "The two PINs do not match");
+  setPinHash(await sha(a + userEmail)); pinTries = 0; unlock();
+}
+async function doPin() {
+  const h = await sha($("lk-pinin").value + userEmail);
+  if (h === getPin()) { pinTries = 0; return unlock(); }
+  pinTries++; $("lk-pinin").value = "";
+  if (pinTries >= MAX_PIN_TRIES) { pinTries = 0; clearPin(); authed = false; await db.auth.signOut(); return lockShow("login", "Too many wrong PINs. Log in with the password."); }
+  lockShow("pin", "Wrong PIN (" + (MAX_PIN_TRIES - pinTries) + " tries left)");
+}
+async function usePassword() { clearPin(); authed = false; await db.auth.signOut(); lockShow("login"); }
+function lockNow() { if (authed) lockShow("pin"); }
+function resetIdle() { clearTimeout(idleT); if (!authed) return; idleT = setTimeout(() => { if (!locked) lockShow("pin"); }, IDLE_MS); }
+["pointerdown", "keydown", "touchstart"].forEach(ev => document.addEventListener(ev, () => { if (!locked) resetIdle(); }, true));
+async function initAuth() {
+  if (!db) return;
+  db.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT" && authed) { authed = false; lockShow("login", "Logged out"); } });
+  const { data } = await db.auth.getSession();
+  if (data && data.session) { userEmail = data.session.user.email; authed = true; lockShow(getPin() ? "pin" : "set"); } else lockShow("login");
+}
+initAuth();
+
 /* barcode gun (acts like a keyboard: fast keys then Enter) */
 let gunBuf = "", gunAt = 0;
-document.addEventListener("keydown", e => {
+document.addEventListener("keydown", e => { if (locked) return;
   if (!$("s-bill").classList.contains("on") && !$("s-shelf").classList.contains("on")) return;
   const t = e.target.tagName; if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
   const now = Date.now(); if (now - gunAt > 150) gunBuf = ""; gunAt = now;
