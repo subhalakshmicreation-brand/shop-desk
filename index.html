@@ -6,6 +6,7 @@
 <title>Shop Desk</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <style>
 :root{--bg:#faf6f0;--card:#fff;--ink:#2b2420;--mut:#7a6f66;--line:#e6dccf;--acc:#8a2b3a;--ok:#2f7d4f;--bad:#c0392b;--warn:#b7791f}
 *{box-sizing:border-box}
@@ -42,6 +43,13 @@ button.s{padding:6px 10px;font-size:12px;margin:0}
 #toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:13px;display:none;z-index:9}
 .stat{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
 a.wa{color:var(--ok);font-weight:600;text-decoration:none}
+#scan-box{display:none;margin-top:8px}
+#reader{width:100%;max-width:360px;margin:0 auto}
+#labels{display:none;padding:10px}
+.lab-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.lab{border:1px dashed #999;padding:6px;text-align:center;font-size:11px;break-inside:avoid;color:#000}
+.lab svg{width:90px;height:90px}
+@media print{body>*:not(#labels){display:none!important}#labels{display:block!important}}
 </style>
 </head>
 <body>
@@ -61,7 +69,9 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 <!-- BILLING -->
 <section id="s-bill">
   <div class="card"><h2>New bill</h2>
-    <label>Saree</label><select id="b-item"></select>
+    <button class="b" id="scan-btn" onclick="toggleScan()" style="width:100%;margin:0 0 6px">Scan QR</button>
+    <div id="scan-box"><div id="reader"></div><div class="mut" style="text-align:center">Point the camera at the saree's QR label</div></div>
+    <label>Or pick a saree</label><select id="b-item"></select>
     <div class="row"><div><label>Qty</label><input id="b-qty" type="number" min="1" value="1"></div>
     <div><label>Price (editable)</label><input id="b-price" type="number" min="0"></div></div>
     <button class="b" onclick="addLine()">Add to bill</button>
@@ -86,15 +96,21 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 <!-- LOOKUP -->
 <section id="s-look">
   <div class="card"><h2>Price lookup</h2>
-    <input id="l-q" placeholder="Search saree name or fabric" oninput="renderLookup()">
+    <input id="l-q" placeholder="Search name, fabric or SKU" oninput="renderLookup()">
+    <button class="b g s" style="margin-top:8px" onclick="printLabels()">Print QR labels (all in stock)</button>
     <div id="l-list"></div>
   </div>
   <div class="card"><details><summary><b>Add or change a saree</b></summary>
+    <div id="n-mode" class="mut"></div>
     <label>Name</label><input id="n-name">
     <label>Fabric</label><input id="n-fab">
+    <div class="row"><div><label>SKU (blank = auto)</label><input id="n-sku" autocapitalize="characters"></div>
+    <div><label>Stock qty</label><input id="n-qty" type="number" min="0" value="1"></div></div>
+    <label>Location (almirah and shelf)</label><input id="n-loc" placeholder="e.g. Almirah 2, Shelf 3">
     <label>Price</label><input id="n-price" type="number" min="0">
     <label>What to tell the customer</label><textarea id="n-script" rows="3"></textarea>
     <button class="b" onclick="addItem()">Save saree</button>
+    <button class="b g" onclick="resetItemForm()">Clear form</button>
   </details></div>
 </section>
 
@@ -128,14 +144,15 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
   <button data-t="fu">Follow-up</button>
   <button data-t="sum">Summary</button>
 </nav>
+<div id="labels"></div>
 <div id="toast"></div>
 
 <script>
 /* ====== SETTINGS: change these ====== */
 const SUPABASE_URL = "https://zcqgokvwlamapgsgrkkk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_aau4zjnYfWJpWXRJ-zqGaQ_YlRpOguH";
-const OWNER_PHONE  = "918902880823";  // owner WhatsApp number with country code
-const UPI_ID       = "8902880823@okbizaxis"; // shop UPI id, e.g. shopname@upi (leave empty to hide QR)
+const OWNER_PHONE  = "918902880823";            // owner WhatsApp number with country code, e.g. 919XXXXXXXXX
+const UPI_ID       = "";            // shop UPI id, e.g. shopname@upi (leave empty to hide QR)
 const SHOP_NAME    = "Subhalakshmi";
 const TASKS = {
   open:  ["Switch on lights and open shop", "Check stock shelves are tidy", "Check camera view is on phone", "Put UPI QR at counter"],
@@ -222,41 +239,106 @@ async function toggleTask(el) {
 /* ---------- lookup ---------- */
 function renderLookup() {
   const q = ($("l-q").value || "").toLowerCase();
-  const list = items.filter(i => (i.name + " " + (i.fabric || "")).toLowerCase().includes(q));
-  $("l-list").innerHTML = list.length ? list.map(i => `
+  const list = items.filter(i => (i.name + " " + (i.fabric || "") + " " + (i.sku || "")).toLowerCase().includes(q));
+  $("l-list").innerHTML = list.length ? list.map(i => {
+    const stock = i.qty > 0 ? `<span class="tag ok">In stock: ${i.qty}</span>` : `<span class="tag bad">Sold out</span>`;
+    return `
     <div class="card" style="margin-top:8px"><div class="line" style="border:0"><b>${esc(i.name)}</b><b>${rs(i.price)}</b></div>
     <div class="mut">${esc(i.fabric || "")}</div>
+    <div style="margin:6px 0">${stock} <span class="tag">SKU ${esc(i.sku || "-")}</span> <span class="tag warn">${esc(i.location || "location not set")}</span></div>
     ${i.script ? `<div class="script">${esc(i.script)}</div>` : ""}
-    <button class="b s" onclick="quickAdd(${i.id})">Add to bill</button></div>`).join("") : `<div class="mut" style="margin-top:8px">No saree found</div>`;
+    <button class="b s" onclick="quickAdd(${i.id})">Add to bill</button>
+    <button class="b g s" onclick="editItem(${i.id})">Edit</button>
+    <button class="b g s" onclick="printLabels([${i.id}])">Label</button></div>`;
+  }).join("") : `<div class="mut" style="margin-top:8px">No saree found</div>`;
+}
+let editId = null;
+function nextSku() {
+  let n = items.length + 1, s;
+  do { s = "SD-" + String(n++).padStart(4, "0"); } while (items.some(i => (i.sku || "").toUpperCase() === s));
+  return s;
+}
+function resetItemForm() {
+  editId = null; ["n-name", "n-fab", "n-price", "n-script", "n-sku", "n-loc"].forEach(i => $(i).value = ""); $("n-qty").value = 1; $("n-mode").textContent = "";
+}
+function editItem(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  editId = id; $("n-name").value = it.name; $("n-fab").value = it.fabric || ""; $("n-price").value = it.price;
+  $("n-script").value = it.script || ""; $("n-sku").value = it.sku || ""; $("n-loc").value = it.location || ""; $("n-qty").value = it.qty;
+  $("n-mode").textContent = "Editing: " + it.name;
+  const d = document.querySelector("#s-look details"); d.open = true; d.scrollIntoView({ behavior: "smooth" });
 }
 async function addItem() {
-  const name = $("n-name").value.trim(), price = parseInt($("n-price").value, 10);
+  const name = $("n-name").value.trim(), price = parseInt($("n-price").value, 10), qty = parseInt($("n-qty").value, 10);
   if (!name || isNaN(price)) return toast("Name and price needed");
-  const { error } = await db.from("items").insert({ name, fabric: $("n-fab").value.trim(), price, script: $("n-script").value.trim() });
-  if (error) return toast(error.message);
-  ["n-name", "n-fab", "n-price", "n-script"].forEach(i => $(i).value = "");
-  toast("Saved"); loadAll();
+  const row = { name, fabric: $("n-fab").value.trim(), price, script: $("n-script").value.trim(), location: $("n-loc").value.trim(), qty: isNaN(qty) ? 1 : qty,
+    sku: ($("n-sku").value.trim().toUpperCase()) || (editId ? (items.find(x => x.id === editId) || {}).sku : nextSku()) };
+  const { error } = editId ? await db.from("items").update(row).eq("id", editId) : await db.from("items").insert(row);
+  if (error) return toast(error.message.includes("duplicate") ? "That SKU already exists" : error.message);
+  resetItemForm(); toast("Saved"); loadAll();
 }
 function quickAdd(id) {
   const it = items.find(x => x.id === id); if (!it) return;
-  cart.push({ name: it.name, price: it.price, qty: 1 }); renderBill();
-  document.querySelector('nav button[data-t="bill"]').click(); toast("Added to bill");
+  if (addToCart(it, 1, it.price)) { document.querySelector('nav button[data-t="bill"]').click(); toast("Added to bill"); }
+}
+
+/* ---------- QR labels ---------- */
+function printLabels(ids) {
+  const list = (ids ? items.filter(i => ids.includes(i.id)) : items.filter(i => i.qty > 0 && i.sku));
+  if (!list.length) return toast("No items with a SKU to print");
+  $("labels").innerHTML = `<div class="lab-grid">` + list.map(i => {
+    const q = qrcode(0, "M"); q.addData(i.sku || ""); q.make();
+    return `<div class="lab">${q.createSvgTag(3)}<div><b>${esc(i.sku || "")}</b></div><div>${esc(i.name)}</div><div>${rs(i.price)}</div></div>`;
+  }).join("") + `</div>`;
+  $("labels").style.display = "block"; window.print(); $("labels").style.display = "none";
+}
+
+/* ---------- scan ---------- */
+let scanner = null, lastScan = "", lastAt = 0;
+function toggleScan() { scanner ? stopScan() : startScan(); }
+function startScan() {
+  if (typeof Html5Qrcode === "undefined") return toast("Scanner not loaded - check internet");
+  $("scan-box").style.display = "block"; $("scan-btn").textContent = "Stop scanning";
+  const s = new Html5Qrcode("reader"); scanner = s;
+  s.start({ facingMode: "environment" }, { fps: 10, qrbox: 220 }, onScan, () => {})
+    .catch(e => { toast("Camera not allowed: " + e); stopScan(); });
+}
+function stopScan() {
+  const s = scanner; scanner = null;
+  if (s) s.stop().then(() => s.clear()).catch(() => {});
+  $("scan-box").style.display = "none"; $("scan-btn").textContent = "Scan QR";
+}
+function onScan(text) {
+  const code = String(text || "").trim().toUpperCase(), now = Date.now();
+  if (code === lastScan && now - lastAt < 2500) return;
+  lastScan = code; lastAt = now;
+  const it = items.find(i => (i.sku || "").toUpperCase() === code);
+  if (!it) return toast("Unknown code: " + code);
+  if (addToCart(it, 1, it.price)) { toast("Added: " + it.name); if (navigator.vibrate) navigator.vibrate(80); }
 }
 
 /* ---------- billing ---------- */
 function renderItemSelect() {
   const s = $("b-item"), cur = s.value;
-  s.innerHTML = items.map(i => `<option value="${i.id}">${esc(i.name)} - ${rs(i.price)}</option>`).join("");
+  s.innerHTML = items.filter(i => i.qty > 0).map(i => `<option value="${i.id}">${esc(i.name)} (${esc(i.sku || "-")}) - ${rs(i.price)}</option>`).join("");
   if (cur) s.value = cur;
   syncPrice();
 }
 function syncPrice() { const it = items.find(x => String(x.id) === $("b-item").value); if (it) $("b-price").value = it.price; }
 $("b-item").addEventListener("change", syncPrice);
+function addToCart(it, qty, price) {
+  const have = cart.filter(l => l.id === it.id).reduce((a, l) => a + l.qty, 0);
+  if (it.qty <= 0) { toast("Sold out: " + it.name); return false; }
+  if (have + qty > it.qty) { toast("Only " + it.qty + " in stock"); return false; }
+  const line = cart.find(l => l.id === it.id && l.price === price);
+  if (line) line.qty += qty; else cart.push({ id: it.id, sku: it.sku, name: it.name, price, qty });
+  renderBill(); return true;
+}
 function addLine() {
   const it = items.find(x => String(x.id) === $("b-item").value); if (!it) return toast("Pick a saree");
   const qty = Math.max(1, parseInt($("b-qty").value, 10) || 1), price = parseInt($("b-price").value, 10);
   if (isNaN(price)) return toast("Price needed");
-  cart.push({ name: it.name, price, qty }); $("b-qty").value = 1; renderBill();
+  if (addToCart(it, qty, price)) $("b-qty").value = 1;
 }
 function addCustom() {
   const name = prompt("Item name"); if (!name) return;
@@ -292,6 +374,10 @@ async function saveBill() {
   const row = { customer: $("b-name").value.trim(), phone: $("b-phone").value.trim(), lines: cart, subtotal: t.sub, discount_pct: pct, total: t.tot, payment: $("b-pay").value };
   const { data, error } = await db.from("bills").insert(row).select().single();
   if (error) return toast(error.message);
+  for (const l of cart) if (l.id) {
+    const it = items.find(x => x.id === l.id);
+    if (it) await db.from("items").update({ qty: Math.max(0, it.qty - l.qty) }).eq("id", l.id);
+  }
   showReceipt(data); cart = []; disc = 0; $("b-owner").style.display = "none"; $("b-ownerpct").value = ""; renderBill(); loadAll();
 }
 function showReceipt(b) {
