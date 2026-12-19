@@ -6,7 +6,7 @@
 <title>Shop Desk</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script><script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <style>
 :root{--bg:#faf6f0;--card:#fff;--ink:#2b2420;--mut:#7a6f66;--line:#e6dccf;--acc:#8a2b3a;--ok:#2f7d4f;--bad:#c0392b;--warn:#b7791f}
 *{box-sizing:border-box}
@@ -48,7 +48,7 @@ a.wa{color:var(--ok);font-weight:600;text-decoration:none}
 #labels{display:none;padding:10px}
 .lab-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .lab{border:1px dashed #999;padding:6px;text-align:center;font-size:11px;break-inside:avoid;color:#000}
-.lab svg{width:90px;height:90px}
+.lab .qr svg{width:90px;height:90px}.lab .bc svg{width:100%;height:38px;margin-top:3px}
 @media print{body>*:not(#labels){display:none!important}#labels{display:block!important}}
 </style>
 </head>
@@ -290,7 +290,7 @@ function printLabels(ids) {
   if (!list.length) return toast("No items with a SKU to print");
   $("labels").innerHTML = `<div class="lab-grid">` + list.map(i => {
     const q = qrcode(0, "M"); q.addData(i.sku || ""); q.make();
-    return `<div class="lab">${q.createSvgTag(3)}<div><b>${esc(i.sku || "")}</b></div><div>${esc(i.name)}</div><div>${rs(i.price)}</div></div>`;
+    let bc = ""; try { const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); JsBarcode(sv, i.sku || "", { format: "CODE128", height: 40, width: 2, displayValue: false, margin: 0 }); sv.setAttribute("preserveAspectRatio", "none"); bc = sv.outerHTML; } catch (e) {} return `<div class="lab"><div class="qr">${q.createSvgTag(3)}</div><div class="bc">${bc}</div><div><b>${esc(i.sku || "")}</b></div><div>${esc(i.name)}</div><div>${rs(i.price)}</div></div>`;
   }).join("") + `</div>`;
   $("labels").style.display = "block"; window.print(); $("labels").style.display = "none";
 }
